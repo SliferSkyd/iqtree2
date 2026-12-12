@@ -4635,7 +4635,9 @@ vector<string> getCandidateModels(Params &params, Alignment *aln, std::vector<st
     matrices = MPIHelper::getInstance().broadcastDoubleVectors(matrices);
 #endif
 
-    if (matrices[0].size() == 400) {
+    // The correlation filter is defined for nucleotide data only: every other alphabet
+    // (protein, codon, binary, morphological) keeps all fitted candidates.
+    if (aln->seq_type != SEQ_DNA) {
         return models;
     }
 
@@ -4777,7 +4779,7 @@ void mergePartitions(Params &params, Alignment *aln, std::vector<std::vector<int
 const int BOUND_LEN = 50;
 
 void runhPartition(Params &params, Alignment* aln) {
-    const int numSubsets = ceil(aln->getNSite() / 100);
+    const int numSubsets = (int)ceil(aln->getNSite() / 100.0);
         
     std::vector<double> rates = calcRateFast(aln);
 
@@ -4862,9 +4864,23 @@ void runhPartition(Params &params, Alignment* aln) {
         sitesOfParts[idx].push_back(i);
     }
 
-    std::sort(sitesOfParts.begin(), sitesOfParts.end(), [](const std::vector<int>& a, const std::vector<int>& b) {
-        return a.size() > b.size();
+    // Order subsets by size, largest first. lh is indexed by subset, so it has to be
+    // permuted together with sitesOfParts, or lh[j] would no longer belong to subset j.
+    std::vector<int> order(sitesOfParts.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+        return sitesOfParts[a].size() > sitesOfParts[b].size();
     });
+    {
+        std::vector<std::vector<int>> sortedSites(order.size());
+        std::vector<DoubleVector> sortedLh(order.size());
+        for (int k = 0; k < order.size(); ++k) {
+            sortedSites[k] = std::move(sitesOfParts[order[k]]);
+            sortedLh[k] = std::move(lh[order[k]]);
+        }
+        sitesOfParts = std::move(sortedSites);
+        lh = std::move(sortedLh);
+    }
 
     for (int i = sitesOfParts.size() - 1; i >= 0; --i) {
         if (sitesOfParts[i].size() >= BOUND_LEN) continue;
