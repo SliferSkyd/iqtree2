@@ -68,6 +68,59 @@
 #ifdef USE_BOOSTER
 extern "C" {
 #include "booster/booster.h"
+
+// hPartition computes per-site log-likelihoods for every candidate model through a nested
+// runPhyloAnalysis. Re-reading the alignment from disk and writing the .sitelh file only to read
+// it back dominated that step, so while these two pointers are set the nested run analyses an
+// in-memory copy of hpar_source_aln and hands its site log-likelihoods to hpar_sitelh_out.
+// Everything else in the nested run is unchanged.
+static Alignment *hpar_source_aln = nullptr;
+static std::vector<double> *hpar_sitelh_out = nullptr;
+
+// Deep copy of an alignment, equivalent to reading the same file again.
+static Alignment *copyAlignmentInMemory(Alignment *src) {
+    Alignment *aln = new Alignment();
+    *aln = *src;
+    aln->pars_lower_bound = nullptr;   // a cache, rebuilt on demand
+    if (src->codon_table) {
+        aln->codon_table = new char[src->num_states];
+        memcpy(aln->codon_table, src->codon_table, src->num_states);
+    }
+    if (src->non_stop_codon) {
+        size_t n = strlen(src->genetic_code);
+        aln->non_stop_codon = new char[n];
+        memcpy(aln->non_stop_codon, src->non_stop_codon, n);
+    }
+    for (auto &freq : aln->site_state_freq) {
+        double *copy = new double[src->num_states];
+        memcpy(copy, freq, sizeof(double) * src->num_states);
+        freq = copy;
+    }
+    return aln;
+}
+
+// Site log-likelihoods as the .sitelh file stored them: printed with the default stream
+// precision (%g, 6 significant digits) and parsed back, so the values are identical.
+static void collectSiteLh(PhyloTree *tree, double *ptn_lh, std::vector<double> &out) {
+    size_t nptn = tree->getAlnNPattern();
+    std::vector<double> computed;
+    if (!ptn_lh) {
+        computed.resize(nptn);
+        tree->computePatternLikelihood(computed.data());
+        ptn_lh = computed.data();
+    }
+    std::vector<double> rounded(nptn);
+    char buf[64];
+    for (size_t i = 0; i < nptn; i++) {
+        snprintf(buf, sizeof(buf), "%g", ptn_lh[i]);
+        rounded[i] = strtod(buf, nullptr);
+    }
+    IntVector pattern_index;
+    tree->aln->getSitePatternIndex(pattern_index);
+    out.resize(tree->getAlnNSite());
+    for (size_t i = 0; i < out.size(); i++)
+        out[i] = rounded[pattern_index[i]];
+}
 }
 #endif
 
@@ -2391,7 +2444,9 @@ void printMiscInfo(Params &params, IQTree &iqtree, double *pattern_lh) {
     if (params.print_site_lh && !params.pll) {
         string site_lh_file = params.out_prefix;
         site_lh_file += ".sitelh";
-        if (params.print_site_lh == WSL_SITE)
+        if (params.print_site_lh == WSL_SITE && hpar_sitelh_out)
+            collectSiteLh(&iqtree, pattern_lh, *hpar_sitelh_out);
+        else if (params.print_site_lh == WSL_SITE)
             printSiteLh(site_lh_file.c_str(), &iqtree, pattern_lh);
         else
             printSiteLhCategory(site_lh_file.c_str(), &iqtree, params.print_site_lh);
@@ -4473,26 +4528,42 @@ vector<double> calcLH(Params& params, Alignment* aln, std::string model, std::st
     Params::addParams(argc, argv_raw);
     Params::getInstance().SSE = params.SSE;
     Checkpoint *checkpoint = new Checkpoint;
+    // analyse the alignment already in memory and keep the site log-likelihoods in memory
+    std::vector<double> lh;
+    hpar_source_aln = aln;
+    hpar_sitelh_out = &lh;
     runPhyloAnalysis(Params::getInstance(), checkpoint);
+    hpar_source_aln = nullptr;
+    hpar_sitelh_out = nullptr;
+    if (getenv("HPAR_CHECK_SITELH")) {
+        // debugging aid: repeat the nested run the old way, through the files, and compare
+        Checkpoint *checkpoint2 = new Checkpoint;
+        runPhyloAnalysis(Params::getInstance(), checkpoint2);
+        std::ifstream in(output_path + ".sitelh");
+        std::vector<double> ref;
+        std::string line, tmp;
+        std::getline(in, line);
+        std::getline(in, line);
+        std::istringstream iss(line);
+        iss >> tmp;
+        double l;
+        while (iss >> l) ref.push_back(l);
+        size_t diff = 0, first = SIZE_MAX;
+        for (size_t i = 0; i < std::min(ref.size(), lh.size()); i++)
+            if (ref[i] != lh[i]) { diff++; if (first == SIZE_MAX) first = i; }
+        std::cerr << "HPAR_CHECK " << model << " sites mem=" << lh.size() << " file=" << ref.size()
+                  << " differing=" << diff;
+        if (first != SIZE_MAX)
+            std::cerr << " first=" << first << " mem=" << std::setprecision(17) << lh[first]
+                      << " file=" << ref[first] << std::setprecision(6);
+        std::cerr << std::endl;
+    }
     Params::removeParams();
 
     MPIHelper::getInstance().setNumProcesses(numProcesses);
     MPIHelper::getInstance().setProcessID(processID);
     
     std::cout.rdbuf(cout_buffer);
-
-    std::ifstream in(output_path + ".sitelh");
-    std::vector<double> lh;
-        
-    std::string line;
-    std::getline(in, line); // skip the first line
-    std::getline(in, line);
-    std::istringstream iss(line);
-    std::string tmp; iss >> tmp; // skip the first word
-    double l;
-    while (iss >> l) {
-        lh.push_back(l);
-    }
 
     cout << "Likelihoods computed for model " << model << " in "
          << convert_time(getRealTime() - begin_wallclock_time) << " (of wall-clock time) "
@@ -4940,7 +5011,12 @@ void runPhyloAnalysis(Params &params, Checkpoint *checkpoint, IQTree *&tree, Ali
         else
             alignment = new SuperAlignment(params);
     } else {
-        alignment = createAlignment(params.aln_file, params.sequence_type, params.intype, params.model_name);
+        if (hpar_source_aln) {
+            alignment = copyAlignmentInMemory(hpar_source_aln);
+            // what createAlignment takes from the parameters (sequence type and file are shared)
+            alignment->model_name = params.model_name;
+        } else
+            alignment = createAlignment(params.aln_file, params.sequence_type, params.intype, params.model_name);
 
         if (params.freq_const_patterns) {
             int orig_nsite = alignment->getNSite();
