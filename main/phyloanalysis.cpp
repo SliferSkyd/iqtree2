@@ -2701,7 +2701,10 @@ void startTreeReconstruction(Params &params, IQTree* &iqtree, ModelCheckpoint &m
     }
 
     /***************** Initialization for PLL and sNNI ******************/
-    if (params.start_tree == STT_PLL_PARSIMONY || params.start_tree == STT_RANDOM_TREE || params.pll) {
+    // hPartition's nested runs score a model on a given tree and never use PLL (parsimony
+    // start tree, random tree or PLL search), whose set-up re-serialises the whole alignment
+    if ((params.start_tree == STT_PLL_PARSIMONY || params.start_tree == STT_RANDOM_TREE || params.pll)
+        && !hpar_source_aln) {
         /* Initialized all data structure for PLL*/
         iqtree->initializePLL(params);
     }
@@ -2793,7 +2796,8 @@ void runTreeReconstruction(Params &params, IQTree* &iqtree) {
     }
     
     /***************** Initialization for PLL and sNNI ******************/
-    if ((params.start_tree == STT_PLL_PARSIMONY || params.start_tree == STT_RANDOM_TREE || params.pll) && !iqtree->isInitializedPLL()) {
+    if ((params.start_tree == STT_PLL_PARSIMONY || params.start_tree == STT_RANDOM_TREE || params.pll) && !iqtree->isInitializedPLL()
+        && !hpar_source_aln) {
         /* Initialized all data structure for PLL*/
         iqtree->initializePLL(params);
     }
