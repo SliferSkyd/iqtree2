@@ -4778,7 +4778,7 @@ void mergePartitions(Params &params, Alignment *aln, std::vector<std::vector<int
 
 const int BOUND_LEN = 50;
 
-void runhPartition(Params &params, Alignment* aln) {
+void runhPartition(Params &params, Alignment* aln, double begin_wallclock_time, double begin_cpu_time) {
     const int numSubsets = (int)ceil(aln->getNSite() / 100.0);
         
     std::vector<double> rates = calcRateFast(aln);
@@ -4900,6 +4900,15 @@ void runhPartition(Params &params, Alignment* aln) {
         sitesOfParts[i].clear();
     }
     if (params.hPartition_PF) {
+        // Keep the scheme as it stands before the merge: it is exactly what -hPartition would
+        // output, so one -hPartition-pf run yields both schemes. The time is measured from the
+        // same starting point as "Split partitions took", so it is the hPartition run time.
+        if (MPIHelper::getInstance().isMaster())
+            printPartitions(string(params.out_prefix) + ".hPar.partitions", sitesOfParts, aln->seq_type == SEQ_CODON);
+        std::cout << "hPartition scheme before merging written to " << params.out_prefix << ".hPar.partitions" << std::endl;
+        std::cout << "hPartition before merging took "
+                  << convert_time(getRealTime() - begin_wallclock_time) << " (of wall-clock time) "
+                  << convert_time(getCPUTime() - begin_cpu_time) << " (of CPU time)" << std::endl;
         // merge small subsets using PartitionFinder
         mergePartitions(params, aln, sitesOfParts);
     } else printPartitions(string(params.out_prefix) + ".partitions", sitesOfParts, aln->seq_type == SEQ_CODON);
@@ -4911,7 +4920,7 @@ void splitAlignment(Params &params, Alignment* aln) {
     double begin_wallclock_time = getRealTime();
     double begin_cpu_time = getCPUTime();
     
-    runhPartition(params, aln);
+    runhPartition(params, aln, begin_wallclock_time, begin_cpu_time);
     
     std::cout << "Split partitions took "
         << convert_time(getRealTime() - begin_wallclock_time) << " (of wall-clock time) "
