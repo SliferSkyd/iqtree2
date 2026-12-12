@@ -99,8 +99,11 @@ static Alignment *copyAlignmentInMemory(Alignment *src) {
     return aln;
 }
 
-// Site log-likelihoods as the .sitelh file stored them: printed with the default stream
-// precision (%g, 6 significant digits) and parsed back, so the values are identical.
+// Log-likelihoods as the .sitelh file stored them: printed with the default stream precision
+// (%g, 6 significant digits) and parsed back, so the values are identical. They are returned
+// per pattern of hpar_source_aln (sites sharing a pattern share the value), which the caller
+// indexes with getPatternID(site); the mapping goes through the sites, so it holds even if the
+// nested run ordered its patterns differently.
 static void collectSiteLh(PhyloTree *tree, double *ptn_lh, std::vector<double> &out) {
     size_t nptn = tree->getAlnNPattern();
     std::vector<double> computed;
@@ -117,9 +120,9 @@ static void collectSiteLh(PhyloTree *tree, double *ptn_lh, std::vector<double> &
     }
     IntVector pattern_index;
     tree->aln->getSitePatternIndex(pattern_index);
-    out.resize(tree->getAlnNSite());
-    for (size_t i = 0; i < out.size(); i++)
-        out[i] = rounded[pattern_index[i]];
+    out.assign(hpar_source_aln->getNPattern(), 0.0);
+    for (size_t i = 0; i < pattern_index.size(); i++)
+        out[hpar_source_aln->getPatternID(i)] = rounded[pattern_index[i]];
 }
 }
 #endif
@@ -4457,28 +4460,42 @@ vector<double> calcRateFast(Alignment *aln) {
     return rates;
 }
 
-int getPartitionIdx(vector<double> lh, int stg) {
+// Weights for the probabilistic assignment of an invariant site: subsets excluded with -1e9
+// get weight 0, the others exp(lh - min lh).
+static void invariantWeights(const vector<double> &lh, vector<double> &eps, double &total) {
+    double minLH = 1e9;
+    for (int i = 0; i < lh.size(); ++i) {
+        if (lh[i] != -1e9 && lh[i] < minLH) minLH = lh[i];
+    }
+    eps.clear();
+    for (int i = 0; i < lh.size(); ++i) {
+        if (lh[i] == - 1e9) eps.push_back(0);
+        else eps.push_back(exp(lh[i] - minLH));
+    }
+    total = std::accumulate(eps.begin(), eps.end(), 0.0);
+}
+
+// Draw a subset with probability eps[i] / total (one random number per call).
+static int drawPartitionIdx(const vector<double> &eps, double total) {
+    double r = random_double();
+    assert(0 <= r && r < 1);
+    for (int i = 0; i < eps.size(); ++i) {
+        if (r < eps[i] / total) return i;
+        r -= eps[i] / total;
+    }
+    assert(0);
+    return (int)eps.size() - 1;
+}
+
+int getPartitionIdx(const vector<double> &lh, int stg) {
     if (stg == 0) { // assign to best likelihood subset
         return (int)(std::max_element(lh.begin(), lh.end()) - lh.begin());
     } else { // assign to subset based on probability distribution
-        double minLH = 1e9;
-        for (int i = 0; i < lh.size(); ++i) {
-            if (lh[i] != -1e9 && lh[i] < minLH) minLH = lh[i];
-        }
         vector<double> eps;
-        for (int i = 0; i < lh.size(); ++i) {
-            if (lh[i] == - 1e9) eps.push_back(0);
-            else eps.push_back(exp(lh[i] - minLH));
-        }
-        double total = std::accumulate(eps.begin(), eps.end(), 0.0);
-        double r = random_double();
-        assert(0 <= r && r < 1);
-        for (int i = 0; i < eps.size(); ++i) {
-            if (r < eps[i] / total) return i;
-            r -= eps[i] / total;
-        }
-        assert(0);
-    } 
+        double total;
+        invariantWeights(lh, eps, total);
+        return drawPartitionIdx(eps, total);
+    }
 }
 
 vector<double> calcLH(Params& params, Alignment* aln, std::string model, std::string treefile) {    
@@ -4549,13 +4566,14 @@ vector<double> calcLH(Params& params, Alignment* aln, std::string model, std::st
         double l;
         while (iss >> l) ref.push_back(l);
         size_t diff = 0, first = SIZE_MAX;
-        for (size_t i = 0; i < std::min(ref.size(), lh.size()); i++)
-            if (ref[i] != lh[i]) { diff++; if (first == SIZE_MAX) first = i; }
-        std::cerr << "HPAR_CHECK " << model << " sites mem=" << lh.size() << " file=" << ref.size()
+        size_t nsite = aln->getNSite();
+        for (size_t i = 0; i < std::min(ref.size(), nsite); i++)
+            if (ref[i] != lh[aln->getPatternID(i)]) { diff++; if (first == SIZE_MAX) first = i; }
+        std::cerr << "HPAR_CHECK " << model << " sites mem=" << nsite << " file=" << ref.size()
                   << " differing=" << diff;
         if (first != SIZE_MAX)
-            std::cerr << " first=" << first << " mem=" << std::setprecision(17) << lh[first]
-                      << " file=" << ref[first] << std::setprecision(6);
+            std::cerr << " first=" << first << " mem=" << std::setprecision(17)
+                      << lh[aln->getPatternID(first)] << " file=" << ref[first] << std::setprecision(6);
         std::cerr << std::endl;
     }
     Params::removeParams();
@@ -4924,15 +4942,30 @@ void runhPartition(Params &params, Alignment* aln, double begin_wallclock_time, 
     lh = MPIHelper::getInstance().gatherAllVectors(lh);
 #endif
 
-    // reassign sites to subsets
-    for (int i = 0; i < aln->getNSite(); ++i) {
-        Pattern p = aln->getPattern(i);
-        vector<double> lhs;
-        for (int j = 0; j < sitesOfParts.size(); ++j) {
-            lhs.push_back(lh[j][i]);
+    // reassign sites to subsets. lh[j] holds one value per pattern. A variant site goes to its
+    // pattern's best subset, which is computed once per pattern; an invariant site is drawn
+    // with probability given by its pattern's weights, computed once per pattern, but the
+    // random number is still drawn site by site in site order, as before.
+    {
+        const int nmodel = sitesOfParts.size();
+        const size_t nptn = aln->getNPattern();
+        std::vector<int> best(nptn, -1);
+        std::vector<std::vector<double>> weights(nptn);
+        std::vector<double> totals(nptn, 0.0);
+        std::vector<double> lhs(nmodel);
+        for (size_t ptn = 0; ptn < nptn; ++ptn) {
+            for (int j = 0; j < nmodel; ++j)
+                lhs[j] = lh[j][ptn];
+            if (aln->at(ptn).isConst())
+                invariantWeights(lhs, weights[ptn], totals[ptn]);
+            else
+                best[ptn] = getPartitionIdx(lhs, 0);
         }
-        int idx = (p.isConst() ? getPartitionIdx(lhs, 1) : getPartitionIdx(lhs, 0));
-        sitesOfParts[idx].push_back(i);
+        for (int i = 0; i < aln->getNSite(); ++i) {
+            int ptn = aln->getPatternID(i);
+            int idx = (best[ptn] < 0 ? drawPartitionIdx(weights[ptn], totals[ptn]) : best[ptn]);
+            sitesOfParts[idx].push_back(i);
+        }
     }
 
     // Order subsets by size, largest first. lh is indexed by subset, so it has to be
@@ -4953,19 +4986,18 @@ void runhPartition(Params &params, Alignment* aln, double begin_wallclock_time, 
         lh = std::move(sortedLh);
     }
 
+    std::vector<double> lhs(sitesOfParts.size());
     for (int i = sitesOfParts.size() - 1; i >= 0; --i) {
         if (sitesOfParts[i].size() >= BOUND_LEN) continue;
         for (auto x: sitesOfParts[i]) {
-            vector<double> lhs;
+            int ptn = aln->getPatternID(x);
             for (int j = 0; j < sitesOfParts.size(); ++j) {
-                if (j == i || sitesOfParts[j].empty()) {
-                    lhs.push_back(- 1e9);
-                    continue;
-                }
-                lhs.push_back(lh[j][x]);
+                if (j == i || sitesOfParts[j].empty())
+                    lhs[j] = - 1e9;
+                else
+                    lhs[j] = lh[j][ptn];
             }
-            Pattern p = aln->getPattern(x);
-            int idx = (p.isConst() ? getPartitionIdx(lhs, 1) : getPartitionIdx(lhs, 0));
+            int idx = (aln->at(ptn).isConst() ? getPartitionIdx(lhs, 1) : getPartitionIdx(lhs, 0));
             sitesOfParts[idx].push_back(x);
         }
         sitesOfParts[i].clear();
