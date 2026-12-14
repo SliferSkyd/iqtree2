@@ -4711,6 +4711,7 @@ vector<string> getCandidateModels(Params &params, Alignment *aln, std::vector<st
     std::cout << "Candidate models computed in "
               << convert_time(getRealTime() - begin_wallclock_time) << " (of wall-clock time) "
               << convert_time(getCPUTime() - begin_cpu_time) << " (of CPU time)" << std::endl;
+    std::cout << "Candidate models fitted: " << models.size() << std::endl;
 
     vector<DoubleVector> matrices;
 
@@ -4926,6 +4927,7 @@ void runhPartition(Params &params, Alignment* aln, double begin_wallclock_time, 
     
     // find best model for each subset
     std::vector<std::string> models = getCandidateModels(params, aln, sitesOfParts);
+    std::cout << "Candidate models kept: " << models.size() << std::endl;
 
     const std::string treefile = string(params.out_prefix) + ".MF.treefile";
     // calculate likelihood for each subset based on the best model
