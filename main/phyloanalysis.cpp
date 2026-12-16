@@ -4556,30 +4556,6 @@ vector<double> calcLH(Params& params, Alignment* aln, std::string model, std::st
     runPhyloAnalysis(Params::getInstance(), checkpoint);
     hpar_source_aln = nullptr;
     hpar_sitelh_out = nullptr;
-    if (getenv("HPAR_CHECK_SITELH")) {
-        // debugging aid: repeat the nested run the old way, through the files, and compare
-        Checkpoint *checkpoint2 = new Checkpoint;
-        runPhyloAnalysis(Params::getInstance(), checkpoint2);
-        std::ifstream in(output_path + ".sitelh");
-        std::vector<double> ref;
-        std::string line, tmp;
-        std::getline(in, line);
-        std::getline(in, line);
-        std::istringstream iss(line);
-        iss >> tmp;
-        double l;
-        while (iss >> l) ref.push_back(l);
-        size_t diff = 0, first = SIZE_MAX;
-        size_t nsite = aln->getNSite();
-        for (size_t i = 0; i < std::min(ref.size(), nsite); i++)
-            if (ref[i] != lh[aln->getPatternID(i)]) { diff++; if (first == SIZE_MAX) first = i; }
-        std::cerr << "HPAR_CHECK " << model << " sites mem=" << nsite << " file=" << ref.size()
-                  << " differing=" << diff;
-        if (first != SIZE_MAX)
-            std::cerr << " first=" << first << " mem=" << std::setprecision(17)
-                      << lh[aln->getPatternID(first)] << " file=" << ref[first] << std::setprecision(6);
-        std::cerr << std::endl;
-    }
     Params::removeParams();
 
     MPIHelper::getInstance().setNumProcesses(numProcesses);
