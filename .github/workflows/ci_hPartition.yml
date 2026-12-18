@@ -16,18 +16,21 @@ concurrency:
 jobs:
   build-linux-x86-64:
     name: Linux x86-64 gcc-${{ matrix.gcc-version }} cmake-${{ matrix.cmake-version }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Oldest supported gcc and cmake versions
+          # Oldest supported gcc and cmake versions. ubuntu-latest no longer packages gcc-9,
+          # so this entry is pinned to a release that does.
           - gcc-version: 9
             cmake-version: 3.14.7
+            os: ubuntu-24.04
             upload: false
           # Latest supported gcc and cmake versions
           - gcc-version: 12
             cmake-version: latest
+            os: ubuntu-latest
             upload: true
 
     steps:
@@ -173,7 +176,7 @@ jobs:
       
   build-macos-arm:
     name: Mac OS ARM64
-    runs-on: macos-14
+    runs-on: macos-15
 
     steps:
       - name: Checkout
@@ -215,7 +218,7 @@ jobs:
       
   compile-mac-universal:
     name: Mac OS Universal
-    runs-on: macos-14
+    runs-on: macos-15
     needs:
       - build-macos-x86_64
       - build-macos-arm
