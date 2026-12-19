@@ -1,0 +1,9 @@
+#!/bin/bash
+# IQ-TREE for PsiPartition. PsiPartition hard-codes "-nt 4"; on one pinned physical core
+# IQ-TREE 2.4.0 refuses more threads than cores, so -nt is set to 1. Every other argument is
+# passed through unchanged to the stock IQ-TREE 2.4.0 release.
+args=()
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-nt" ] || [ "$1" = "-T" ]; then args+=("$1" 1); shift 2; else args+=("$1"); shift; fi
+done
+exec "${IQ240:-iqtree2-2.4.0}" "${args[@]}"

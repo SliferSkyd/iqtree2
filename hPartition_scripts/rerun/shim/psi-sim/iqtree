@@ -1,0 +1,21 @@
+#!/bin/bash
+# IQ-TREE for PsiPartition in the simulation study. As shim/psi/iqtree, "-nt 4" becomes "-nt 1"
+# and everything else goes to the stock IQ-TREE 2.4.0 release unchanged. PsiPartition
+# overwrites one set of output files at every iteration, so this also keeps each iteration's
+# .iqtree and .treefile in iters/<n>/; the tree of the iteration with the lowest BIC is the
+# tree PsiPartition's final scheme produced, which is what the RF distance is measured on.
+args=(); pre=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -nt|-T) args+=("$1" 1); shift 2 ;;
+    -pre) pre="$2"; args+=("$1" "$2"); shift 2 ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+"${IQ240:-iqtree2-2.4.0}" "${args[@]}"
+rc=$?
+if [ -n "$pre" ] && [ -f "$pre.iqtree" ]; then
+  n=$(ls -d iters/*/ 2>/dev/null | wc -l)
+  mkdir -p "iters/$n" && cp "$pre.iqtree" "$pre.treefile" "iters/$n/" 2>/dev/null
+fi
+exit $rc

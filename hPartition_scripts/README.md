@@ -18,7 +18,8 @@ so the run times are directly comparable.
 
 The scripts below give, per method, the exact commands that were run. They were written for the
 PBS and Slurm clusters of the original submission and submit one job per alignment; for the rerun
-the same commands were driven by a scheduler that pins each job to a free core instead.
+the same commands were driven by the scheduler in `rerun/`, which pins each job to a free core
+instead (see `rerun/README.md`).
 
 ## Configuring the paths
 
@@ -59,7 +60,8 @@ hPartition_scripts/
 │   ├── PsiPartition.sh
 │   ├── summarize.py            RF distances, one row per alignment
 │   └── plot.py                 Figures 3 and 4, and the paired tests
-└── revision/                   experiments added during revision, Slurm
+├── revision/                   experiments added during revision, Slurm
+└── rerun/                      the driver that ran every experiment reported in the paper
     ├── rna.sh                  Tables 4, 6, S3
     ├── matched_model_set.sh    Table S5
     ├── stage2_ablation.sh      Stage 2 ablation (not in the paper)

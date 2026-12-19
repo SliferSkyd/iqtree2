@@ -1,0 +1,2 @@
+#!/bin/bash
+exec "${PY27:-python2}" "${MPDIR:-../tools/mPartition-2.1.1}/mPartition/tiger_original/tiger" "$@"
