@@ -1,9 +1,9 @@
 """Figures 3 and 4: the distribution of RF distances at each locus count.
 
 Each box covers the replicate alignments at one locus count (median, interquartile range,
-whiskers at 1.5 x IQR). Means are deliberately not plotted: a mean cannot show whether a
-method's advantage is consistent across replicates or produced by a few alignments, which is
-what these figures are for.
+whiskers at 1.5 x IQR), and a diamond marks the mean. The Results compare methods by mean RF,
+so the mean is drawn; the box is kept because a mean alone cannot show whether a method's
+advantage is consistent across replicates or produced by a few alignments.
 
 Input is the long-format CSV written by summarize.py, so the figure is always drawn from the
 measured trees and never from values pasted into this file.
@@ -26,6 +26,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.patches import Patch
+from matplotlib.lines import Line2D
 
 METHODS = ['hPartition', 'gPartition', 'PsiPartition']
 COLOURS = dict(zip(METHODS, ['#2a78d6', '#eb6834', '#1baf7a']))
@@ -86,7 +87,9 @@ def figure(values, categories, path):
             continue
         bp = ax.boxplot(series, positions=[i + offset for i in range(len(categories))],
                         widths=width * 0.86, patch_artist=True, showfliers=False,
-                        showcaps=True, whis=1.5, zorder=3)
+                        showcaps=True, whis=1.5, zorder=3, showmeans=True,
+                        meanprops=dict(marker='D', markerfacecolor='white', markeredgecolor=INK,
+                                       markeredgewidth=1.0, markersize=5.5, zorder=4))
         style(bp, COLOURS[method])
     ax.set_xticks(range(len(categories)))
     ax.set_xticklabels([re.search(r'(\d+)$', c).group(1) for c in categories])
@@ -100,7 +103,9 @@ def figure(values, categories, path):
         ax.spines[side].set_visible(False)
     handles = [Patch(facecolor=COLOURS[m] + '55', edgecolor=COLOURS[m], linewidth=1.6, label=m)
                for m in present]
-    ax.legend(handles=handles, loc='upper left', frameon=False, ncol=len(present), fontsize=16,
+    handles.append(Line2D([], [], marker='D', linestyle='none', markerfacecolor='white',
+                          markeredgecolor=INK, markeredgewidth=1.0, markersize=8, label='mean'))
+    ax.legend(handles=handles, loc='upper left', frameon=False, ncol=len(handles), fontsize=16,
               handlelength=2.2, handleheight=1.5, columnspacing=2.4, borderaxespad=0.2,
               handletextpad=0.7)
     top = max(max(v) for k, v in values.items() if k[0] in categories and v)
