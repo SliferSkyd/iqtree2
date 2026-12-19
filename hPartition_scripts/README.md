@@ -4,19 +4,21 @@ This directory contains the scripts used to benchmark **hPartition**, **hPartiti
 
 ## Server Environment
 
-The work spans two clusters, because the first was decommissioned between the original submission and the revision.
+Every result in the paper comes from one run of all experiments with the corrected hPartition
+(tag `hPartition-v2.0`), on machines of a single configuration: 2 x AMD EPYC 7413 (48 physical
+cores) with 503 GB of memory. Every partitioning run whose time is reported ran on the same machine,
+so the run times are directly comparable.
 
-| | Original benchmark | Revision experiments |
-|---|---|---|
-| Scripts | `empirical/`, `simulated/` | `revision/` |
-| CPU | Intel Xeon Gold 6132 @ 2.60 GHz, 28 cores/node | Intel Xeon E5-2697 v4 @ 2.30 GHz, 32 cores/node |
-| Scheduler | PBS (`qsub`) | Slurm (`sbatch`) |
+* Every job was pinned to one physical core (`taskset`) and used random seed 0.
+* hPartition, gPartition and mPartition run IQ-TREE single-threaded. PsiPartition's distributed
+  driver passes `-nt 4` to every IQ-TREE call and offers no option to change it, so an `iqtree`
+  wrapper placed first on its `PATH` replaces it with `-nt 1`; every method therefore ran
+  single-threaded on its core.
+* Schemes were scored with stock IQ-TREE 2.4.0 (see *General Script Flow*).
 
-Both clusters are composed of homogeneous nodes, and on both every job of every method requested the same resources: **1 CPU core and 10 GB of memory**, with random seed 0.
-
-Wall-clock times are not comparable between the two clusters, and no table or figure in the paper mixes them. Where a revision experiment compares hPartition against a competing method, that method was rerun on the replacement cluster rather than taken from the earlier tables.
-
-One qualification on the resource request: within that one-core allocation, hPartition, gPartition and mPartition run IQ-TREE single-threaded, whereas PsiPartition's distributed driver passes `-nt 4` to every IQ-TREE call and offers no option to change it. Its four threads share the same single core, so the allocation is equal in CPU resources but the runs are not equal in thread count. Neither gPartition nor mPartition exposes a thread option at all, so the methods were benchmarked as released rather than modified to match.
+The scripts below give, per method, the exact commands that were run. They were written for the
+PBS and Slurm clusters of the original submission and submit one job per alignment; for the rerun
+the same commands were driven by a scheduler that pins each job to a free core instead.
 
 ## Configuring the paths
 
@@ -58,9 +60,9 @@ hPartition_scripts/
 │   ├── summarize.py            RF distances, one row per alignment
 │   └── plot.py                 Figures 3 and 4, and the paired tests
 └── revision/                   experiments added during revision, Slurm
-    ├── rna.sh                  Tables 4, 6, S6
-    ├── matched_model_set.sh    Table S4
-    ├── stage2_ablation.sh      Table S5
+    ├── rna.sh                  Tables 4, 6, S3
+    ├── matched_model_set.sh    Table S5
+    ├── stage2_ablation.sh      Stage 2 ablation (not in the paper)
     └── binary_data.sh          binary-data check
 ```
 
@@ -100,8 +102,8 @@ Operate on the alignments in `../test/AA/`. `-mset` is not used here: it applies
 Evaluate topological accuracy against the known true trees for SimDNA1 (1–10 loci) and SimDNA2 (6–15 loci), 100 alignments each.
 
 * **`hPartition.sh`**, **`gPartition.sh`**, **`PsiPartition.sh`** — generate and submit one job per alignment. All three use the plain partitioning mode; Stage 6 is not enabled anywhere in the simulated benchmark.
-* **`summarize.py`** — computes Robinson-Foulds distances between each inferred tree and its true tree with `ete3`, writing **one row per alignment** as CSV. Nothing is averaged: a mean cannot show whether a method's advantage is consistent across replicates or produced by a few alignments.
-* **`plot.py`** — draws the RF **distributions** that appear as Figures 3 and 4 (box, median, interquartile range, whiskers at 1.5 × IQR), reading the CSV so that the figure is always drawn from measured trees. With `--paired` it also prints the per-alignment comparison reported in the Results: because all methods analyse the same alignments, each competitor is compared with hPartition alignment by alignment and tested with a two-sided Wilcoxon signed-rank test over the non-tied pairs.
+* **`summarize.py`** — computes Robinson-Foulds distances between each inferred tree and its true tree with `ete3`, writing **one row per alignment** as CSV.
+* **`plot.py`** — draws the RF **distributions** that appear as Figures 3 and 4 (box, median, interquartile range, whiskers at 1.5 × IQR, and a diamond for the mean RF that the Results compare), reading the CSV so that the figure is always drawn from measured trees. With `--paired` it also prints the per-alignment comparison reported in the Results: because all methods analyse the same alignments, each competitor is compared with hPartition alignment by alignment and tested with a two-sided Wilcoxon signed-rank test over the non-tied pairs.
 
 ```bash
 cd simulated
@@ -111,9 +113,9 @@ python3 plot.py per_rep.csv --out . --paired
 
 ## 3. Revision Experiments (`revision/`)
 
-Added in response to the reviewers; all ran on the replacement cluster under Slurm.
+Added in response to the reviewers.
 
-* **`rna.sh`** — the four multi-locus alignments containing ribosomal or transfer RNA (Tables 4 and 6; AICc in Supplementary Table S6). Note that no method compared here models the covariation between paired stem positions: IQ-TREE 2.4.0 provides no RNA secondary-structure model, so the comparison is between partitioning schemes built on site-independent models.
-* **`matched_model_set.sh`** — reruns hPartition with `-mset` omitted, so that it and gPartition search the same candidate set, and reruns gPartition beside it on the same node (Supplementary Table S4). This tests whether the difference in model fit follows from the model sets rather than the partitioning.
-* **`stage2_ablation.sh`** — three builds differing **only** in Stage 2, everything downstream identical, isolating the seeding step (Supplementary Table S5). It also runs the standard build at five seeds, so the ablation differences can be read against hPartition's own seed-to-seed variation. The two patched builds are separate checkouts of this repository; point `GPAR2` and `NOVAR` at their binaries.
+* **`rna.sh`** — the four multi-locus alignments containing ribosomal or transfer RNA (Tables 4 and 6; AICc in Supplementary Table S3). Note that no method compared here models the covariation between paired stem positions: IQ-TREE 2.4.0 provides no RNA secondary-structure model, so the comparison is between partitioning schemes built on site-independent models.
+* **`matched_model_set.sh`** — reruns hPartition with `-mset` omitted, so that it and gPartition search the same candidate set, and reruns gPartition beside it on the same node (Supplementary Table S5). This tests whether the difference in model fit follows from the model sets rather than the partitioning.
+* **`stage2_ablation.sh`** — three builds differing **only** in Stage 2, everything downstream identical, isolating the seeding step; its results are not reported in the paper. It also runs the standard build at five seeds, so the ablation differences can be read against hPartition's own seed-to-seed variation. The two patched builds are separate checkouts of this repository; point `GPAR2` and `NOVAR` at their binaries.
 * **`binary_data.sh`** — RY-recodes a DNA alignment and runs it with `-st BIN`, checking the claim that the pipeline is not restricted to four states. Morphological and codon data were checked the same way, on simulated alignments; neither is benchmarked and the paper does not claim they are.
